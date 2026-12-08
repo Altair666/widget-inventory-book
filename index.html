@@ -551,7 +551,7 @@ html,body{height:100%;overflow:hidden;font-family:var(--sans);font-size:13px;col
   <div class="conn-dot" id="connDot"></div>
   <span class="conn-lbl" id="connLbl">Ожидание Grist…</span>
 </div>
-<footer class="ver-footer">v0.89.1</footer>
+<footer class="ver-footer">v0.90.0</footer>
 
 <div id="overlay"></div>
 <div id="settingsPanel">
@@ -672,6 +672,17 @@ var DOC_TYPES_BUILTIN = [
   { code: 'ИС', label: 'ИС', fullName: 'Инструкция по эксплуатации' },
   { code: 'Т5М', label: 'Т5М', fullName: 'Данные конструкции' }
 ];
+
+// Флаги «к документу этого типа можно добавить сопутствующий ЛУ/УД» —
+// hasLU/hasUD. Во встроенном резервном списке они соответствуют прежнему
+// хардкоду (везде, кроме ЧД/СП). Когда загружена таблица Doc_types, флаги
+// берутся из её логических колонок HasLU/HasUD (см. loadDocTypes) — новые
+// виды документов получают кнопки просто установкой чекбоксов в таблице,
+// без правки виджета.
+DOC_TYPES_BUILTIN.forEach(function (d) {
+  d.hasLU = (d.label !== 'ЧД' && d.label !== 'СП');
+  d.hasUD = (d.label !== 'ЧД' && d.label !== 'СП');
+});
 
 var DOC_TYPES = DOC_TYPES_BUILTIN.slice();
 // ЛУ/УД — сопутствующие листы к конкретному документу (кнопки tm-lu-btn в
@@ -1105,6 +1116,10 @@ function loadDocTypes() {
     var col = makeColGetter(table);
     var cLabel = col('Label'), cCode = col('Code'), cFullName = col('FullName'),
         cSkipSuffix = col('SkipNameSuffix'), cNeedsTail = col('NeedsTail'), cHeader = col('HeaderText');
+    var cHasLU = col('HasLU'), cHasUD = col('HasUD');
+    if (!cHasLU || !cHasUD) {
+      console.warn('[inventory-book] в таблице Doc_types нет логических колонок HasLU/HasUD — кнопки ЛУ/УД скрыты у всех типов из таблицы; добавьте эти колонки в Doc_types');
+    }
     var ids = table.id || [];
     if (!cLabel || !ids.length) {
       console.warn('[inventory-book] таблица Doc_types пуста или без колонки Label — используется встроенный список типов документов');
@@ -1125,7 +1140,9 @@ function loadDocTypes() {
         fullName: cFullName ? String(cFullName[i] || '') : '',
         skipNameSuffix: cSkipSuffix ? !!cSkipSuffix[i] : false,
         needsTail: cNeedsTail ? !!cNeedsTail[i] : false,
-        headerText: cHeader ? String(cHeader[i] || '') : ''
+        headerText: cHeader ? String(cHeader[i] || '') : '',
+        hasLU: cHasLU ? !!cHasLU[i] : false,
+        hasUD: cHasUD ? !!cHasUD[i] : false
       };
       if (!variants[label]) variants[label] = [];
       variants[label].push({ id: id, fullName: entry.fullName, needsTail: entry.needsTail });
@@ -1972,7 +1989,9 @@ function renderTree() {
         if (cb.checked) state.colVisibleFreeze[dt.label] = true;
       });
       cell.appendChild(cb);
-      if (dt.label !== 'ЧД' && dt.label !== 'СП') {
+      // Доступность сопутствующих листов — по флагам HasLU/HasUD из Doc_types
+      // (во встроенном резервном списке — везде, кроме ЧД/СП, как раньше).
+      if (dt.hasLU) {
         var luBtn = document.createElement('button');
         luBtn.type = 'button';
         luBtn.className = 'tm-lu-btn' + (rowLU[dt.label] ? ' on' : '');
@@ -1983,7 +2002,9 @@ function renderTree() {
           luBtn.classList.toggle('on', !!rowLU[dt.label]);
         });
         cell.appendChild(luBtn);
+      }
 
+      if (dt.hasUD) {
         var udBtn = document.createElement('button');
         udBtn.type = 'button';
         udBtn.className = 'tm-lu-btn' + (rowUD[dt.label] ? ' on' : '');
@@ -2726,7 +2747,13 @@ function renderGenList() {
 
     // Сопутствующие листы — только у «носителя» (!item.hostLabel); у самого
     // спутника (карточка ЛУ/УД) своих ЛУ/УД не бывает, см. toggleGenItemCompanion.
-    if (!item.hostLabel && genLuType && genUdType) {
+    // Доступность — по флагам HasLU/HasUD типа документа этой карточки из
+    // Doc_types. У однострочных добавлений без распознанного типа (метка
+    // пустая — ESPD/ESTD-строка) тип в Doc_types найти нечем, кнопки
+    // оставляем как раньше, иначе однострочное добавление теряет ЛУ/УД вовсе.
+    var hostAllowsLU = !genDtEntry || !!genDtEntry.hasLU;
+    var hostAllowsUD = !genDtEntry || !!genDtEntry.hasUD;
+    if (!item.hostLabel && genLuType && hostAllowsLU) {
       var luDsg = item.designation + '-' + genLuType.code;
       var genLuBtn = document.createElement('button');
       genLuBtn.type = 'button';
@@ -2735,7 +2762,9 @@ function renderGenList() {
       genLuBtn.title = 'Добавить лист утверждения к этому документу';
       genLuBtn.addEventListener('click', function () { toggleGenItemCompanion(idx, genLuType); });
       controlsWrap.appendChild(genLuBtn);
+    }
 
+    if (!item.hostLabel && genUdType && hostAllowsUD) {
       var udDsg = item.designation + '-' + genUdType.code;
       var genUdBtn = document.createElement('button');
       genUdBtn.type = 'button';
